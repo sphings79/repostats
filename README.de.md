@@ -76,7 +76,8 @@ zur Verfügung, statt bei null anzufangen.
 **Für Home-Assistant-Integrationen** die Installationszahl von
 `analytics.home-assistant.io`, aufgeteilt nach Version: Eine Integrations-Domain
 gehört allen, die sie ausliefern, und gezählt werden nur die Versionen, die aus
-dem eigenen Repository stammen.
+dem eigenen Repository stammen. Wechselt die
+Integration ihre Domain, kommen die Installationen auf der alten hinzu.
 
 Jede Kachel öffnet eine Aufschlüsselung, aus welchen Repositories die Zahl
 besteht, und jede trägt eine Erklärung, was sie tatsächlich zählt — denn
@@ -216,6 +217,12 @@ unterschiedlichen Klonenden vorn und die Rohzahl klein darunter.
 Home Assistant meldet pro Integrations-Domain, und die gehört allen, die diese
 Integration ausliefern. Repo Stats teilt die Zahl nach Version auf und zählt
 nur die Versionen aus dem eigenen Repository.
+
+**Was passiert, wenn eine Integration ihre Domain wechselt?**
+Die Domain wird bei jedem vollen Lauf gelesen, frühere werden gemerkt. Von
+einer früheren Domain zählen nur die eigenen Versionen. Home Assistant
+Analytics führt eine neue Domain erst, wenn sie in der Brands- oder
+HACS-Default-Liste bekannt ist.
 
 **Geht es ohne Token?**
 Teilweise. Sterne, Forks und Downloads sind öffentlich. Verkehr und Clones

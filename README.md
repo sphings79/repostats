@@ -74,7 +74,8 @@ instead of starting flat.
 **For Home Assistant integrations**, the installation count from
 `analytics.home-assistant.io`, split by version: an integration domain belongs
 to everyone shipping it, and only the versions released from your repository
-are counted as yours.
+are counted as yours. If your integration
+changes its domain, the installations still on the old one are added.
 
 Every tile opens a breakdown showing which repositories the number is made of,
 and every figure carries a note explaining what it actually counts — because
@@ -207,6 +208,11 @@ count underneath.
 Home Assistant reports per integration domain, and a domain belongs to
 everyone shipping that integration. Repo Stats splits the count by version and
 counts only the versions released from your repository.
+
+**What happens when an integration changes its domain?**
+The domain is read on every full run and former ones are remembered. From a
+former domain only your own versions count. Home Assistant Analytics lists a
+new domain only once it is known to the brands or HACS default list.
 
 **Does it work without a token?**
 Partly. Stars, forks and downloads are public. Traffic and clones are not —

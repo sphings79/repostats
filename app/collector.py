@@ -194,12 +194,19 @@ class Collector:
             else:
                 self.db.write_pulls(full_name, [])
 
+            # Read on every full run: an integration can change its domain.
+            # A failed lookup keeps what is already known.
             domain = row["ha_domain"]
-            if domain is None:
-                domain = await ha_analytics.domain_for(github, full_name)
-                self.db.set_ha_domain(full_name, domain)
-            if domain and domain in installs:
-                self._installs(full_name, installs[domain], tags, values)
+            former = [d for d in (row["ha_former_domains"] or "").split(",") if d]
+            found = await ha_analytics.domain_for(github, full_name)
+            if found and found != domain:
+                self.db.set_ha_domain(full_name, found)
+                former = [d for d in [*former, domain] if d and d != found]
+                domain = found
+            if domain:
+                self._installs(full_name, installs.get(domain),
+                               [installs[d] for d in former if d in installs],
+                               tags, values)
         else:
             previous = self.db.latest_snapshot(full_name)
             if previous:
@@ -237,19 +244,31 @@ class Collector:
         values["open_prs"] = len(pulls)
         self.db.write_snapshot(full_name, values)
 
-    def _installs(self, full_name: str, entry: dict, tags: set, values: dict) -> None:
+    def _installs(self, full_name: str, entry: dict | None, former: list[dict],
+                  tags: set, values: dict) -> None:
         """Split the reported installations into ours and everybody else's.
 
         An integration domain belongs to whoever ships it, not to a
         repository. A project continuing somebody else's work — or sharing a
         domain with a predecessor — sees their users in the total. The
         versions tell them apart: only the ones released here are ours.
+
+        From a domain the integration has left, only our versions are taken:
+        whoever else is still on it has nothing to do with this repository.
         """
-        versions = entry.get("versions", {})
-        total = entry.get("total", 0)
+        if not entry and not former:
+            return
+
+        counts: Counter = Counter(entry.get("versions", {}) if entry else {})
+        total = entry.get("total", 0) if entry else 0
+        for old in former:
+            for version, count in old.get("versions", {}).items():
+                if _normalise(version) in tags:
+                    counts[version] += count
+                    total += count
 
         rows = [(version, count, _normalise(version) in tags)
-                for version, count in versions.items()]
+                for version, count in counts.items()]
         mine = sum(count for _v, count, is_mine in rows if is_mine)
 
         # No release of ours shows up: either the versions cannot be matched
@@ -258,8 +277,8 @@ class Collector:
         values["ha_installs"] = mine
         values["ha_installs_total"] = total
 
-        if rows:
-            self.db.write_ha_versions(full_name, rows)
+        # Written even when empty, so versions of a domain left behind go away.
+        self.db.write_ha_versions(full_name, rows)
         if mine:
             self.db.write_daily(full_name, "ha_installs",
                                 [(date.today().isoformat(), mine)])
