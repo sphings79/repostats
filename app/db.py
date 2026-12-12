@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS repo (
     pushed_at     TEXT,
     tracked       INTEGER NOT NULL DEFAULT 0,
     ha_domain     TEXT,
+    ha_former_domains TEXT,
     last_seen     TEXT
 );
 
@@ -201,7 +202,7 @@ class Database:
         existing database as well.
         """
         wanted = {
-            "repo": {"id": "INTEGER"},
+            "repo": {"id": "INTEGER", "ha_former_domains": "TEXT"},
             "baseline": {"base_at": "TEXT"},
             "snapshot": {
                 "ci_runs": "INTEGER", "ci_success": "INTEGER", "ci_rate": "INTEGER",
@@ -377,9 +378,23 @@ class Database:
                         (1 if tracked else 0, full_name))
 
     def set_ha_domain(self, full_name: str, domain: str | None) -> None:
+        """Store the integration domain, remembering the ones it replaces.
+
+        Installations that have not updated yet still report the old domain.
+        """
         with self.connect() as con:
-            con.execute("UPDATE repo SET ha_domain = ? WHERE full_name = ?",
-                        (domain or None, full_name))
+            row = con.execute(
+                "SELECT ha_domain, ha_former_domains FROM repo WHERE full_name = ?",
+                (full_name,)).fetchone()
+            if not row:
+                return
+            former = [d for d in (row["ha_former_domains"] or "").split(",") if d]
+            if row["ha_domain"] and row["ha_domain"] not in former:
+                former.append(row["ha_domain"])
+            former = [d for d in former if d != domain]
+            con.execute(
+                "UPDATE repo SET ha_domain = ?, ha_former_domains = ? WHERE full_name = ?",
+                (domain or None, ",".join(former) or None, full_name))
 
     def write_snapshot(self, full_name: str, values: dict) -> None:
         cols = ["stars", "forks", "watchers", "open_issues", "open_prs",

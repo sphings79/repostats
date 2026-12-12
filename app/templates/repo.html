@@ -12,7 +12,7 @@
       <a href="https://github.com/{{ repo['full_name'] }}" target="_blank" rel="noreferrer">github.com/{{ repo['full_name'] }}</a>
       {% if repo['language'] %}<span>{{ repo['language'] }}</span>{% endif %}
       {% if repo['license'] %}<span>{{ repo['license'] }}</span>{% endif %}
-      {% if repo['ha_domain'] %}<span class="tag good">HA: {{ repo['ha_domain'] }}</span>{% endif %}
+      {% if repo['ha_domain'] %}<span class="tag good">HA: {{ repo['ha_domain'] }}{% if repo['ha_former_domains'] %} ({{ t('repo.domain.former', domains=repo['ha_former_domains'].replace(',', ', ')) }}){% endif %}</span>{% endif %}
       <span>{{ t('repo.created') }} {{ ago(repo['created_at']) }}</span>
       <span>{{ t('repo.pushed') }} {{ ago(repo['pushed_at']) }}</span>
     </p>
