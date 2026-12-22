@@ -57,6 +57,14 @@
       <span>{{ t('notify.rule.pulls') }}</span></label>
     <label class="option"><input type="checkbox" name="rule_bots" {% if cfg.rules.bots %}checked{% endif %}>
       <span>{{ t('notify.rule.bots') }}<span class="hint">{{ t('notify.rule.bots.note') }}</span></span></label>
+    <label class="option"><input type="checkbox" name="rule_reply" {% if cfg.rules.reply %}checked{% endif %}>
+      <span>{{ t('notify.rule.reply') }}<span class="hint">{{ t('notify.rule.reply.note') }}</span></span></label>
+    <label class="option"><input type="checkbox" name="rule_waiting" {% if cfg.rules.waiting %}checked{% endif %}>
+      <span>{{ t('notify.rule.waiting') }}<span class="hint">{{ t('notify.rule.waiting.note') }}</span></span></label>
+    <label class="pick stack">
+      <span>{{ t('notify.waiting_days') }}</span>
+      <input type="number" name="waiting_days" min="1" max="365" value="{{ cfg.waiting_days }}">
+    </label>
     <label class="option"><input type="checkbox" name="rule_run_failed" {% if cfg.rules.run_failed %}checked{% endif %}>
       <span>{{ t('notify.rule.run_failed') }}</span></label>
     <label class="option"><input type="checkbox" name="rule_mqtt_failed" {% if cfg.rules.mqtt_failed %}checked{% endif %}>

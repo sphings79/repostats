@@ -9,6 +9,11 @@ from datetime import datetime, timedelta, timezone
 
 MINE, WAITING = "mine", "waiting"
 
+# the settings that decide what is out of sight and who counts as the owner
+HIDDEN_REPOS = "hidden_repos"
+HIDDEN_LABELS = "hidden_labels"
+MY_LOGINS = "my_logins"
+
 
 def logins(own: str, extra: str) -> set[str]:
     """Every login that counts as the owner, lower-cased.
@@ -110,3 +115,41 @@ def _labels(text: str | None) -> set[str]:
 def _moment(value: str) -> datetime:
     moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def csv(db, name: str) -> set[str]:
+    return {v for v in db.setting(name, "").split(",") if v}
+
+
+def visible(db, kind: str, hidden_topics: set[str]) -> list:
+    """The open items that are not out of sight, for counts and notifications.
+
+    Out of sight means a hidden repository, a hidden topic, a hidden label, or
+    hidden by itself. The lists themselves apply the same rules, with the
+    option to show everything.
+    """
+    hidden_repos, hidden_labels = csv(db, HIDDEN_REPOS), csv(db, HIDDEN_LABELS)
+    stored = db.hidden_items(kind)
+    topics = {r["full_name"]: {t for t in (r["topics"] or "").split(",") if t}
+              for r in db.repos()}
+    rows = db.pulls() if kind == "pull" else db.issues()
+    return [r for r in rows
+            if r["full_name"] not in hidden_repos
+            and not (topics.get(r["full_name"], set()) & hidden_topics)
+            and not hidden(r, (r["full_name"], r["number"]), stored, hidden_labels)]
+
+
+def summary(db, login: str, hidden_topics: set[str]) -> dict[str, dict[str, int]]:
+    """Per repository: how many items wait on the owner, on others, and are unseen."""
+    me = logins(login, db.setting(MY_LOGINS, ""))
+    out: dict[str, dict[str, int]] = {}
+    for kind in ("issue", "pull"):
+        seen = db.seen_items(kind)
+        for row in visible(db, kind, hidden_topics):
+            counts = out.setdefault(row["full_name"], {"mine": 0, "waiting": 0, "unseen": 0})
+            state = turn(kind, row, me)
+            if state:
+                counts[state] += 1
+            if changes(kind, row, seen.get((row["full_name"], row["number"]))):
+                counts["unseen"] += 1
+    return out

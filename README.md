@@ -168,6 +168,14 @@ Everything below is set in the browser, not through environment variables:
 The *Notifications* page can tell you when something needs a look: a new open
 issue, a new open pull request (bots can be left out), a collection run that
 failed, a failed MQTT publish, and the all-clear when those work again.
+Two more are off until you switch them on: a reply on an issue or pull request
+of yours, and an item that has waited for your answer for longer than a set
+number of days (reported once). Items you have hidden stay silent.
+
+Pull requests also show the state of their checks, the review result and a merge
+conflict. Home Assistant gets three more sensors per repository and in total:
+items waiting on you, items waiting on others, and new or updated items. They
+are published after each run.
 
 Channels: **Telegram** (setup in [docs/TELEGRAM.md](docs/TELEGRAM.md)),
 **Pushover**, **Home Assistant** (`notify` service, long-lived token) and a

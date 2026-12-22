@@ -53,6 +53,9 @@ REPO_SENSORS = [
     ("ci_rate", "CI success rate", "%", "mdi:check-decagram", "measurement"),
     ("ci_seconds", "CI duration", "s", "mdi:timer-outline", "measurement"),
     ("ci_last", "CI last result", None, "mdi:check-network", None),
+    ("waiting_on_me", "Items waiting on you", None, "mdi:account-clock", "measurement"),
+    ("waiting_on_others", "Items waiting on others", None, "mdi:timer-sand", "measurement"),
+    ("unseen_items", "New or updated items", None, "mdi:bell-badge-outline", "measurement"),
     ("views", "Views (14 days)", None, "mdi:eye-outline", "measurement"),
     ("views_unique", "Unique visitors (14 days)", None, "mdi:account-eye", "measurement"),
     ("clones", "Clones (14 days)", None, "mdi:content-copy", "measurement"),
@@ -123,9 +126,10 @@ def _sensor_config(config: dict, device_id: str, device: dict, state_topic: str,
 
 
 class Publisher:
-    def __init__(self, db: Database, install_total):
+    def __init__(self, db: Database, install_total, item_counts=lambda: {}):
         self.db = db
         self._install_total = install_total
+        self._item_counts = item_counts
         self._lock = asyncio.Lock()
 
     # ---- what to publish -------------------------------------------------
@@ -134,6 +138,7 @@ class Publisher:
         """State of every followed repository, and the totals."""
         snapshots = self.db.latest_snapshots()
         repos = self.db.repos()
+        counts = self._item_counts()
         per_repo: dict[str, dict] = {}
         rows = []
         for repo in repos:
@@ -149,6 +154,10 @@ class Publisher:
             for metric in ("views", "clones", "views_unique", "clones_unique"):
                 state[metric] = sum(int(r["value"] or 0)
                                     for r in self.db.series(name, metric, 14))
+            mine = counts.get(name, {})
+            state["waiting_on_me"] = mine.get("mine", 0)
+            state["waiting_on_others"] = mine.get("waiting", 0)
+            state["unseen_items"] = mine.get("unseen", 0)
             per_repo[name] = state
 
         total = {"repos": len(repos)}

@@ -10,6 +10,10 @@ What is reported, checked after every collection run:
 * a new open issue, and a new open pull request (bots can be left out; a
   repository carrying a hidden topic stays silent). More than a handful of
   new ones in one run become a single message.
+* optionally a reply on an issue or pull request of yours, and an item that has
+  waited for your answer longer than a set number of days (both off until
+  switched on; items out of sight stay silent, and what is already overdue
+  when the check first runs is taken in silently).
 * a collection run that failed, and a failed MQTT publish.
 * the all-clear once those work again.
 
@@ -28,9 +32,11 @@ import os
 import re
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from . import items as items_module
 from .db import Database
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,8 +56,10 @@ DEFAULTS = {
     "webhook": {"enabled": False, "format": "json", "insecure": False},
     "rules": {
         "issues": True, "pulls": True, "bots": False,
+        "reply": False, "waiting": False,
         "run_failed": True, "mqtt_failed": True, "recovery": True,
     },
+    "waiting_days": 7,
 }
 
 MSG = {
@@ -62,6 +70,12 @@ MSG = {
             f"🔀 New pull request in {r}: #{n} {title}" + (f" (by @{who})" if who else "") + f"\n{url}",
         "issues_many": lambda n, repos: f"🐞 {n} new issues in {repos} {'repository' if repos == 1 else 'repositories'}:",
         "pulls_many": lambda n, repos: f"🔀 {n} new pull requests in {repos} {'repository' if repos == 1 else 'repositories'}:",
+        "reply": lambda r, n, title, who, url:
+            f"💬 New reply on {r} #{n} {title}" + (f" (by @{who})" if who else "") + f"\n{url}",
+        "waiting": lambda r, n, title, days, url:
+            f"⏳ {r} #{n} {title} has been waiting for you for {days} days\n{url}",
+        "reply_many": lambda n, repos: f"💬 {n} new replies in {repos} {'repository' if repos == 1 else 'repositories'}:",
+        "waiting_many": lambda n, repos: f"⏳ {n} items are waiting for you in {repos} {'repository' if repos == 1 else 'repositories'}:",
         "and_more": lambda n: f"… and {n} more",
         "run_failed": lambda note: "⚠ The last collection failed" + (f": {note}" if note else "."),
         "run_ok": lambda: "✅ Collections are working again.",
@@ -76,6 +90,12 @@ MSG = {
             f"🔀 Neuer Pull Request in {r}: #{n} {title}" + (f" (von @{who})" if who else "") + f"\n{url}",
         "issues_many": lambda n, repos: f"🐞 {n} neue Issues in {repos} {'Repository' if repos == 1 else 'Repositories'}:",
         "pulls_many": lambda n, repos: f"🔀 {n} neue Pull Requests in {repos} {'Repository' if repos == 1 else 'Repositories'}:",
+        "reply": lambda r, n, title, who, url:
+            f"💬 Neue Antwort bei {r} #{n} {title}" + (f" (von @{who})" if who else "") + f"\n{url}",
+        "waiting": lambda r, n, title, days, url:
+            f"⏳ {r} #{n} {title} wartet seit {days} Tagen auf dich\n{url}",
+        "reply_many": lambda n, repos: f"💬 {n} neue Antworten in {repos} {'Repository' if repos == 1 else 'Repositories'}:",
+        "waiting_many": lambda n, repos: f"⏳ {n} Einträge warten auf dich in {repos} {'Repository' if repos == 1 else 'Repositories'}:",
         "and_more": lambda n: f"… und {n} weitere",
         "run_failed": lambda note: "⚠ Der letzte Abruf ist fehlgeschlagen" + (f": {note}" if note else "."),
         "run_ok": lambda: "✅ Die Abrufe laufen wieder.",
@@ -125,7 +145,15 @@ def normalise(raw: dict | None) -> dict:
                     "format": "text" if wh.get("format") == "text" else "json",
                     "insecure": bool(wh.get("insecure"))},
         "rules": {key: on(rules.get(key), d[key]) for key in d},
+        "waiting_days": _days(c.get("waiting_days"), DEFAULTS["waiting_days"]),
     }
+
+
+def _days(value, default: int) -> int:
+    try:
+        return max(1, min(int(value), 365))
+    except (TypeError, ValueError):
+        return default
 
 
 def validate(c: dict) -> str | None:
@@ -157,9 +185,11 @@ async def _request(method: str, url: str, *, headers=None, json_body=None, conte
 
 
 class Notifier:
-    def __init__(self, db: Database, hidden_topics: Callable[[], set[str]], send=None):
+    def __init__(self, db: Database, hidden_topics: Callable[[], set[str]], send=None,
+                 login: Callable[[], str] = lambda: ""):
         self.db = db
         self.hidden_topics = hidden_topics
+        self.login = login
         self._send = send or self._deliver_one
         self._state = None
 
@@ -353,19 +383,25 @@ class Notifier:
         seen_issues, seen_pulls = db.seen("issue"), db.seen("pull")
         topics = {r["full_name"]: {x for x in (r["topics"] or "").split(",") if x} for r in repos}
         hidden = self.hidden_topics()
+        shown = {kind: {(r["full_name"], r["number"])
+                        for r in items_module.visible(db, kind, hidden)}
+                 for kind in ("issue", "pull")}
 
-        def fresh(rows, seen):
+        def fresh(rows, seen, kind):
             return [r for r in rows
                     if r["full_name"] in known and (r["full_name"], r["number"]) not in seen
+                    and (r["full_name"], r["number"]) in shown[kind]
                     and not (topics.get(r["full_name"], set()) & hidden)]
 
-        new_issues = fresh(issues, seen_issues) if rules["issues"] else []
-        new_pulls = fresh(pulls, seen_pulls) if rules["pulls"] else []
+        new_issues = fresh(issues, seen_issues, "issue") if rules["issues"] else []
+        new_pulls = fresh(pulls, seen_pulls, "pull") if rules["pulls"] else []
         if not rules["bots"]:
             new_pulls = [r for r in new_pulls if not r["is_bot"]]
 
         # taken in before anything is sent: a crash must not repeat them
         db.replace_seen(issues, pulls, [r["full_name"] for r in repos])
+
+        await self._scan_activity(c, t, shown)
 
         for kind, rows in (("issue", new_issues), ("pull", new_pulls)):
             if not rows:
@@ -383,6 +419,69 @@ class Notifier:
                     t[kind](r["full_name"], r["number"], r["title"], r["author"], r["url"]),
                     {"event": f"{kind}_new", "repo": r["full_name"], "number": r["number"],
                      "url": r["url"]})
+
+    async def _scan_activity(self, c: dict, t: dict, shown: dict) -> None:
+        """Replies on the owner's items, and items waiting too long.
+
+        The moment already reported is kept per item and event, so one reply
+        or one stretch of waiting is told once. The marks advance whether or
+        not the rule is on, and the first scan only takes things in: switching
+        a rule on later does not report what has been true for a while.
+        """
+        db, rules = self.db, c["rules"]
+        me = items_module.logins(self.login(), db.setting(items_module.MY_LOGINS, ""))
+        first = db.setting("notify_items_seeded") != "1"
+        marks = {"reply": db.item_marks("reply"), "waiting": db.item_marks("waiting")}
+        news: dict[str, dict] = {"reply": {}, "waiting": {}}
+        send: dict[str, list] = {"reply": [], "waiting": []}
+        limit = datetime.now(timezone.utc) - timedelta(days=c["waiting_days"])
+
+        for kind in ("issue", "pull"):
+            for row in (db.pulls() if kind == "pull" else db.issues()):
+                key = (row["full_name"], row["number"])
+                if items_module.turn(kind, row, me) != items_module.MINE:
+                    continue
+                reply_at = row["last_comment_at"]
+                if ((row["author"] or "").lower() in me and reply_at
+                        and reply_at > marks["reply"].get(key, "")):
+                    news["reply"][key] = reply_at
+                    send["reply"].append((kind, row, reply_at))
+                since = items_module.waiting_since(row)
+                if (since and marks["waiting"].get(key) != since
+                        and items_module._moment(since) < limit):
+                    news["waiting"][key] = since
+                    send["waiting"].append((kind, row, since))
+
+        # taken in before anything is sent, like the new items
+        for event, found in news.items():
+            db.set_item_marks(event, found)
+        db.set_setting("notify_items_seeded", "1")
+        if first:
+            return
+
+        for event in ("reply", "waiting"):
+            rows = [(k, r, at) for k, r, at in send[event]
+                    if rules[event] and (r["full_name"], r["number"]) in shown[k]]
+            if not rows:
+                continue
+            if len(rows) > GROUP_OVER:
+                names = {r["full_name"] for _, r, _ in rows}
+                lines = [f"• {r['full_name']} #{r['number']} {r['title']}"
+                         for _, r, _ in rows[:GROUP_LINES]]
+                if len(rows) > GROUP_LINES:
+                    lines.append(t["and_more"](len(rows) - GROUP_LINES))
+                head = t[f"{event}_many"](len(rows), len(names))
+                await self.notify("\n".join([head, *lines]), {"event": f"{event}s"})
+                continue
+            for _, r, at in rows:
+                if event == "reply":
+                    text = t["reply"](r["full_name"], r["number"], r["title"],
+                                      r["last_comment_by"], r["url"])
+                else:
+                    days = (datetime.now(timezone.utc) - items_module._moment(at)).days
+                    text = t["waiting"](r["full_name"], r["number"], r["title"], days, r["url"])
+                await self.notify(text, {"event": event, "repo": r["full_name"],
+                                         "number": r["number"], "url": r["url"]})
 
     async def _incidents(self) -> None:
         c = self.config()

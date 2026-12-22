@@ -154,6 +154,16 @@ CREATE TABLE IF NOT EXISTS item_hidden (
     PRIMARY KEY (kind, full_name, number)
 );
 
+-- What was last reported about an item, so one reply or one long wait is
+-- told once: marker is the moment of the reply, or the start of the wait.
+CREATE TABLE IF NOT EXISTS notify_item (
+    event     TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    number    INTEGER NOT NULL,
+    marker    TEXT NOT NULL,
+    PRIMARY KEY (event, full_name, number)
+);
+
 -- What the notifications have already looked at: kind is 'issue' or 'pull'
 -- (one row per open item), or 'repo' (number 0) for a repository whose
 -- items have been taken in, so a newly followed one does not flood.
@@ -257,6 +267,8 @@ class Database:
                 "closed_at": "TEXT",
             },
             "pull_request": {
+                "ci_state": "TEXT", "review_state": "TEXT",
+                "mergeable_state": "TEXT", "detail_at": "TEXT",
                 "comments": "INTEGER",
                 "last_comment_at": "TEXT", "last_comment_by": "TEXT",
                 "activity_at": "TEXT", "state": "TEXT DEFAULT 'open'",
@@ -601,7 +613,8 @@ class Database:
         table = _TABLES[kind]
         with self.connect() as con:
             known = {r["number"]: r["activity_at"] for r in con.execute(
-                f"SELECT number, activity_at FROM {table} WHERE full_name = ?",
+                f"SELECT number, activity_at FROM {table}"
+                " WHERE full_name = ? AND state = 'open'",
                 (full_name,))}
         return [r["number"] for r in rows
                 if known.get(r["number"]) != r.get("updated_at")]
@@ -627,6 +640,11 @@ class Database:
                 listed.add(number)
                 old = before.get(number)
                 found = activity.get(number)
+                keep = (old["ci_state"], old["review_state"], old["mergeable_state"],
+                        old["detail_at"]) if old is not None and kind == "pull" \
+                    else (None, None, None, None)
+                if found is not None and kind == "pull" and "review" in found:
+                    keep = (keep[0], found["review"], keep[2], keep[3])
                 if found is not None:
                     comments, at, by, checked = (found["count"], found["last_at"],
                                                  found["last_by"], row.get("updated_at"))
@@ -654,13 +672,15 @@ class Database:
                         """INSERT OR REPLACE INTO pull_request
                            (full_name, number, title, url, author, labels, draft, is_bot,
                             created_at, updated_at, comments, last_comment_at,
-                            last_comment_by, activity_at, state, closed_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL)""",
+                            last_comment_by, activity_at, state, closed_at,
+                            ci_state, review_state, mergeable_state, detail_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL,
+                                   ?, ?, ?, ?)""",
                         (full_name, number, row["title"], row["html_url"],
                          user.get("login"), labels, 1 if row.get("draft") else 0,
                          1 if user.get("type") == "Bot" else 0,
                          row.get("created_at"), row.get("updated_at"),
-                         comments, at, by, checked))
+                         comments, at, by, checked, *keep))
             gone = sorted(set(before) - listed)
             for number in gone:
                 con.execute(
@@ -671,6 +691,45 @@ class Database:
                 f"""DELETE FROM {table} WHERE state != 'open' AND closed_at < ?""",
                 (_days_ago(30),))
         return gone
+
+    def pulls_to_detail(self, full_name: str, rows: list[dict]) -> list[int]:
+        """Pull requests whose checks and mergeability have to be read again.
+
+        Finishing a check does not move updated_at, so a pull request with
+        checks still running, or with a mergeability GitHub had not worked
+        out yet, is asked about again on the next run.
+        """
+        with self.connect() as con:
+            known = {r["number"]: r for r in con.execute(
+                "SELECT number, detail_at, ci_state, mergeable_state FROM pull_request"
+                " WHERE full_name = ? AND state = 'open'", (full_name,))}
+        due = []
+        for row in rows:
+            old = known.get(row["number"])
+            if (old is None or old["detail_at"] != row.get("updated_at")
+                    or old["ci_state"] in (None, "pending")
+                    or old["mergeable_state"] in (None, "unknown")):
+                due.append(row["number"])
+        return due
+
+    def set_pull_details(self, full_name: str, number: int, ci: str,
+                         mergeable_state: str, updated_at: str | None) -> None:
+        with self.connect() as con:
+            con.execute(
+                """UPDATE pull_request SET ci_state = ?, mergeable_state = ?, detail_at = ?
+                   WHERE full_name = ? AND number = ? AND state = 'open'""",
+                (ci, mergeable_state, updated_at, full_name, number))
+
+    def item_marks(self, event: str) -> dict[tuple[str, int], str]:
+        with self.connect() as con:
+            return {(r["full_name"], r["number"]): r["marker"] for r in con.execute(
+                "SELECT * FROM notify_item WHERE event = ?", (event,))}
+
+    def set_item_marks(self, event: str, marks: dict[tuple[str, int], str]) -> None:
+        with self.connect() as con:
+            con.executemany(
+                "INSERT OR REPLACE INTO notify_item VALUES (?, ?, ?, ?)",
+                [(event, name, number, marker) for (name, number), marker in marks.items()])
 
     def mark_ended(self, kind: str, full_name: str, number: int,
                    state: str, when: str | None) -> None:
