@@ -257,8 +257,16 @@ async def overview(request: Request, days: int = 30):
          "colour": "var(--violet)", "carry": True},
     ], days=days, lang=lang)
 
+    open_items = charts.area_chart([
+        {"label": t("chart.issues"), "rows": db.snapshot_series("open_issues", days),
+         "colour": "var(--accent)", "carry": True},
+        {"label": t("chart.prs"), "rows": db.snapshot_series("open_prs", days),
+         "colour": "var(--violet)", "carry": True},
+    ], days=days, lang=lang)
+
     return _render(request, "index.html", {
         "rows": rows, "totals": totals, "traffic": traffic, "growth": growth,
+        "open_items": open_items,
         "referrers": charts.bars(db.top_referrers(), "source", "views", lang=lang),
         "days": days, "last_run": db.last_run(), "running": collector.running,
         "deltas": deltas, "changes": changes,
@@ -294,6 +302,12 @@ async def repo_page(request: Request, owner: str, name: str, days: int = 30):
     stars = charts.area_chart([
         {"label": t("chart.stars"), "rows": star_rows,
          "colour": "var(--gold)", "carry": True},
+    ], days=days, lang=lang)
+    open_items = charts.area_chart([
+        {"label": t("chart.issues"), "rows": db.repo_snapshot_series(full_name, "open_issues", days),
+         "colour": "var(--accent)", "carry": True},
+        {"label": t("chart.prs"), "rows": db.repo_snapshot_series(full_name, "open_prs", days),
+         "colour": "var(--violet)", "carry": True},
     ], days=days, lang=lang)
     ci = None
     if snap and snap["ci_runs"]:
@@ -332,6 +346,7 @@ async def repo_page(request: Request, owner: str, name: str, days: int = 30):
     return _render(request, "repo.html", {
         "repo": repo, "snap": snap, "days": days, "deltas": deltas,
         "traffic": traffic, "clones": clones, "stars": stars, "installs": installs,
+        "open_items": open_items,
         "ci": ci, "versions": versions, "hidden_versions": hidden_versions,
         "referrers": charts.bars(db.referrers(full_name), "source", "views", lang=lang),
         "paths": charts.bars(db.paths(full_name), "path", "views", lang=lang),

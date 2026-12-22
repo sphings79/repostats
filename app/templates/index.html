@@ -51,6 +51,11 @@
   </section>
 </div>
 
+<section class="panel" id="open-items">
+  <h2>{{ t('overview.open_items') }}</h2>
+  {{ open_items | safe }}
+</section>
+
 <section class="panel">
   <h2>{{ t('overview.repos') }}</h2>
   <div class="table-wrap">

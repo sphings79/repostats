@@ -65,7 +65,8 @@ visitors come from, and how it all moves over time.
 
 **Per repository** — the same figures in detail, plus contributors, commits,
 open and merged pull requests, CI success rate and duration, the most visited
-pages, downloads per release file, and the open issues with links to them.
+pages, downloads per release file, and the open issues with links to them, and how many issues and pull requests
+were open over time (also on the overview).
 
 **Issues and pull requests you can work through** — the lists show whose turn
 it is (*Your turn*, *Waiting on others*), what changed since you last marked an
