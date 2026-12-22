@@ -276,6 +276,7 @@ class GitHub:
                             if r.get("state") != "PENDING"])
             sources.append(await self._paged(f"{base}/pulls/{number}/comments"))
         count, last = 0, (None, None)
+        review = _review_state(sources[1]) if pull else None
         for rows in sources:
             for row in rows:
                 count += 1
@@ -285,7 +286,46 @@ class GitHub:
                     continue
                 if last[0] is None or when > last[0]:
                     last = (when, user["login"])
-        return {"count": count, "last_at": last[0], "last_by": last[1]}
+        found = {"count": count, "last_at": last[0], "last_by": last[1]}
+        if pull:
+            found["review"] = review
+        return found
+
+    async def pull_details(self, full_name: str, number: int) -> dict | None:
+        """Mergeability and the state of the checks on the head commit."""
+        pr = await self._get(f"/repos/{full_name}/pulls/{number}")
+        if not pr:
+            return None
+        sha = (pr.get("head") or {}).get("sha")
+        return {"mergeable_state": pr.get("mergeable_state") or "unknown",
+                "ci": await self._checks(full_name, sha) if sha else ""}
+
+    async def _checks(self, full_name: str, sha: str) -> str:
+        """success, failure, pending, or "" when nothing reports on the commit.
+
+        Both kinds of reporter are read: check runs (GitHub Actions and most
+        apps) and the older commit statuses. A token without the permission
+        for one of them simply leaves it out.
+        """
+        states = []
+        runs = ((await self._get(f"/repos/{full_name}/commits/{sha}/check-runs",
+                                 per_page=PER_PAGE)) or {}).get("check_runs", [])
+        for run in runs:
+            if run.get("status") != "completed":
+                states.append("pending")
+            elif run.get("conclusion") in ("success", "neutral", "skipped"):
+                states.append("success")
+            else:
+                states.append("failure")
+        status = await self._get(f"/repos/{full_name}/commits/{sha}/status")
+        if status and status.get("total_count"):
+            states.append({"success": "success", "pending": "pending"}.get(
+                status.get("state"), "failure"))
+        if "failure" in states:
+            return "failure"
+        if "pending" in states:
+            return "pending"
+        return "success" if states else ""
 
     async def ended(self, full_name: str, number: int, pull: bool) -> tuple[str, str | None]:
         """How a vanished item ended, and when: closed, or merged."""
@@ -305,6 +345,27 @@ class GitHub:
     async def rate_limit(self) -> dict:
         data = await self._get("/rate_limit")
         return (data or {}).get("resources", {})
+
+
+def _review_state(reviews: list[dict]) -> str:
+    """changes, approved or "": what the latest decision of each reviewer adds up to.
+
+    A comment is no decision and leaves an earlier one standing; a dismissed
+    review takes its reviewer's decision back.
+    """
+    decided: dict[str, str] = {}
+    for review in sorted(reviews, key=lambda r: r.get("submitted_at") or ""):
+        who = (review.get("user") or {}).get("login")
+        state = review.get("state")
+        if not who:
+            continue
+        if state in ("APPROVED", "CHANGES_REQUESTED"):
+            decided[who] = state
+        elif state == "DISMISSED":
+            decided.pop(who, None)
+    if "CHANGES_REQUESTED" in decided.values():
+        return "changes"
+    return "approved" if decided else ""
 
 
 def _traffic_points(data: dict | None) -> list[tuple[str, int, int]]:

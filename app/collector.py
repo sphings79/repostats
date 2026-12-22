@@ -269,6 +269,27 @@ class Collector:
                     _LOGGER.exception("Could not look up %s#%s", full_name, number)
                     continue
                 self.db.mark_ended(kind, full_name, number, state, when)
+            if pull:
+                await self._pull_details(github, full_name, rows)
+
+    async def _pull_details(self, github: GitHub, full_name: str, rows: list[dict]) -> None:
+        """Checks and mergeability, for the pull requests that are due.
+
+        Runs after the list is stored, since the figures belong to the stored
+        row. One failing pull request does not hold up the others.
+        """
+        for number in self.db.pulls_to_detail(full_name, rows):
+            row = next(r for r in rows if r["number"] == number)
+            try:
+                found = await github.pull_details(full_name, number)
+            except RateLimited:
+                raise
+            except Exception:                               # noqa: BLE001
+                _LOGGER.exception("Could not read the checks of %s#%s", full_name, number)
+                continue
+            if found:
+                self.db.set_pull_details(full_name, number, found["ci"],
+                                         found["mergeable_state"], row.get("updated_at"))
 
     def _installs(self, full_name: str, entry: dict | None, former: list[dict],
                   tags: set, values: dict) -> None:

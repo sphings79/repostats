@@ -174,7 +174,15 @@ Das Folgende stellst du im Browser ein, nicht über Umgebungsvariablen:
 Die Seite *Benachrichtigungen* meldet, wenn etwas einen Blick braucht: ein neues
 offenes Issue, ein neuer offener Pull Request (Bots lassen sich ausnehmen), ein
 fehlgeschlagener Abruf, ein fehlgeschlagenes Senden an MQTT und die Entwarnung,
-wenn das wieder läuft.
+wenn das wieder läuft. Zwei weitere sind aus, bis du sie einschaltest: eine
+Antwort auf ein Issue oder einen Pull Request von dir, und ein Eintrag, der
+länger als die eingestellte Zahl Tage auf deine Antwort wartet (einmal gemeldet).
+Ausgeblendete Einträge bleiben still.
+
+Pull Requests zeigen außerdem den Stand der Checks, das Review-Ergebnis und
+einen Merge-Konflikt. Home Assistant bekommt drei weitere Sensoren je Repository
+und insgesamt: Einträge, die auf dich warten, Einträge, die auf andere warten,
+und neue oder aktualisierte Einträge. Sie werden nach jedem Abruf veröffentlicht.
 
 Kanäle: **Telegram** (Einrichtung in [docs/TELEGRAM.de.md](docs/TELEGRAM.de.md)),
 **Pushover**, **Home Assistant** (`notify`-Dienst, langlebiges Token) und ein

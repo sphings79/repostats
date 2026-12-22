@@ -31,6 +31,11 @@
       {% if it.note and not ended %}<div class="item-note">{{ it.note }}</div>{% endif %}
       <div class="issue-meta">
         {% if kind == 'pull' and r['draft'] %}<span class="tag warn">{{ t('pulls.draft') }}</span>{% endif %}
+        {% if kind == 'pull' and not ended %}
+          {% if r['ci_state'] %}<span class="tag {{ {'success': 'good', 'failure': 'warn'}.get(r['ci_state'], '') }}">{{ t('items.ci.' ~ r['ci_state']) }}</span>{% endif %}
+          {% if r['review_state'] %}<span class="tag {{ 'good' if r['review_state'] == 'approved' else 'warn' }}">{{ t('items.review.' ~ r['review_state']) }}</span>{% endif %}
+          {% if r['mergeable_state'] == 'dirty' %}<span class="tag warn">{{ t('items.conflict') }}</span>{% endif %}
+        {% endif %}
         {% if it.bot %}<span class="tag">{{ t('pulls.bot') }}</span>{% endif %}
         {% if r['labels'] %}
           {% for name in r['labels'].split(',') %}<a class="tag" href="{{ link(label=name) }}">{{ name }}</a>{% endfor %}

@@ -66,8 +66,9 @@ QUICK_MINUTES = int(os.getenv("QUICK_RUN_MINUTES", "60"))
 db = Database(DB_PATH)
 collector = Collector(db, TOKEN, LOGIN, STAR_TOKEN)
 auth = auth_module.Auth(db)
-publisher = mqtt_module.Publisher(db, lambda rows: _install_total(rows))
-notifier = notify_module.Notifier(db, lambda: _hidden_topics())
+publisher = mqtt_module.Publisher(db, lambda rows: _install_total(rows),
+                                  lambda: items_module.summary(db, LOGIN, _hidden_topics()))
+notifier = notify_module.Notifier(db, lambda: _hidden_topics(), login=lambda: LOGIN)
 
 
 async def _after_run() -> None:
@@ -468,7 +469,7 @@ SHOWS = ("all", "mine", "waiting", "new")
 
 
 def _csv(name: str) -> set[str]:
-    return {v for v in db.setting(name, "").split(",") if v}
+    return items_module.csv(db, name)
 
 
 def _safe_next(target: str) -> str:
@@ -851,6 +852,7 @@ async def save_notifications(request: Request):
         "webhook": {"enabled": flag("webhook_on"), "format": get("webhook_format"),
                     "insecure": flag("webhook_insecure")},
         "rules": {key: flag(f"rule_{key}") for key in old["rules"]},
+        "waiting_days": get("waiting_days"),
     })
     # switching a channel on switches the whole thing on
     if any(config[ch]["enabled"] and not old[ch]["enabled"] for ch in notify_module.CHANNELS):
@@ -1044,9 +1046,9 @@ STICKY = "delta_sticky"
 SHOW = "delta_show"
 MODE = "delta_mode"
 HIDDEN = "hidden_topics"
-HIDDEN_REPOS = "hidden_repos"
-HIDDEN_LABELS = "hidden_labels"
-MY_LOGINS = "my_logins"
+HIDDEN_REPOS = items_module.HIDDEN_REPOS
+HIDDEN_LABELS = items_module.HIDDEN_LABELS
+MY_LOGINS = items_module.MY_LOGINS
 STALE_DAYS = "stale_days"
 # what "since" can be measured against, other than the last visit
 PERIODS = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}
