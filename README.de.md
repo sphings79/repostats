@@ -69,6 +69,17 @@ offene und gemergte Pull Requests, Erfolgsquote und Dauer der CI-Läufe, die
 meistbesuchten Seiten, Downloads je Release-Datei und die offenen Issues samt
 Links.
 
+**Issues und Pull Requests zum Abarbeiten** — die Listen zeigen, wer dran ist
+(*Du bist dran*, *Warte auf andere*), was sich seit dem letzten Markieren als
+gesehen geändert hat (neu, neue Kommentare, Labels hinzugefügt oder entfernt,
+Entwurf bereit, geschlossen oder gemergt) und wie lange etwas auf dich wartet.
+Einträge lassen sich als gesehen markieren und dauerhaft oder bis zur nächsten
+Aktivität ausblenden; auch ganze Repositories und Labels können draußen
+bleiben. Bots und Entwürfe sind niemandes Zug. Ein Kommentar von deinem Login
+(und weiteren Logins unter *Verwaltung*) zählt als deiner. Das Lesen der
+Kommentare kostet ein bis drei API-Aufrufe je Eintrag, und nur für Einträge,
+die seit dem letzten Lauf angefasst wurden.
+
 **Eine Sternkurve bis zum ersten Stern**, rekonstruiert aus den Zeitstempeln
 der einzelnen Stargazer — die Historie steht also schon nach dem ersten Lauf
 zur Verfügung, statt bei null anzufangen.

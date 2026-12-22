@@ -8,7 +8,7 @@ once, and re-writing them is how gaps heal after downtime.
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 SCHEMA = """
@@ -130,6 +130,30 @@ CREATE TABLE IF NOT EXISTS pull_request (
     PRIMARY KEY (full_name, number)
 );
 
+-- What was on screen when an item was last marked as seen, so the lists can
+-- say what has changed since. comments is NULL for rows taken over from a
+-- version that did not count them: the first count is adopted, not reported.
+CREATE TABLE IF NOT EXISTS item_seen (
+    kind      TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    number    INTEGER NOT NULL,
+    seen_at   TEXT NOT NULL,
+    comments  INTEGER,
+    labels    TEXT,
+    draft     INTEGER,
+    PRIMARY KEY (kind, full_name, number)
+);
+
+-- Items put out of sight one by one. until_updated_at set means "until
+-- something happens"; NULL means for good.
+CREATE TABLE IF NOT EXISTS item_hidden (
+    kind             TEXT NOT NULL,
+    full_name        TEXT NOT NULL,
+    number           INTEGER NOT NULL,
+    until_updated_at TEXT,
+    PRIMARY KEY (kind, full_name, number)
+);
+
 -- What the notifications have already looked at: kind is 'issue' or 'pull'
 -- (one row per open item), or 'repo' (number 0) for a repository whose
 -- items have been taken in, so a newly followed one does not flood.
@@ -182,6 +206,8 @@ CREATE INDEX IF NOT EXISTS daily_lookup ON daily (full_name, metric, day);
 CREATE INDEX IF NOT EXISTS snapshot_lookup ON snapshot (full_name, taken_at);
 """
 
+_TABLES = {"issue": "issue", "pull": "pull_request"}
+
 _local = threading.local()
 
 
@@ -194,6 +220,27 @@ class Database:
         with self.connect() as con:
             con.executescript(SCHEMA)
         self._migrate()
+        self._seed_seen()
+
+    def _seed_seen(self) -> None:
+        """Take what is listed today as already seen, once.
+
+        Without it the first run after an update would flag every open item
+        as new.
+        """
+        if self.setting("items_seeded"):
+            return
+        with self.connect() as con:
+            now = _now()
+            con.execute(
+                """INSERT OR IGNORE INTO item_seen
+                   SELECT 'issue', full_name, number, ?, comments, labels, NULL
+                   FROM issue""", (now,))
+            con.execute(
+                """INSERT OR IGNORE INTO item_seen
+                   SELECT 'pull', full_name, number, ?, NULL, labels, draft
+                   FROM pull_request""", (now,))
+        self.set_setting("items_seeded", "1")
 
     def _migrate(self) -> None:
         """Add columns that newer versions introduced.
@@ -204,6 +251,17 @@ class Database:
         wanted = {
             "repo": {"id": "INTEGER", "ha_former_domains": "TEXT"},
             "baseline": {"base_at": "TEXT"},
+            "issue": {
+                "last_comment_at": "TEXT", "last_comment_by": "TEXT",
+                "activity_at": "TEXT", "state": "TEXT DEFAULT 'open'",
+                "closed_at": "TEXT",
+            },
+            "pull_request": {
+                "comments": "INTEGER",
+                "last_comment_at": "TEXT", "last_comment_by": "TEXT",
+                "activity_at": "TEXT", "state": "TEXT DEFAULT 'open'",
+                "closed_at": "TEXT",
+            },
             "snapshot": {
                 "ci_runs": "INTEGER", "ci_success": "INTEGER", "ci_rate": "INTEGER",
                 "ci_seconds": "INTEGER", "ci_last": "TEXT",
@@ -532,61 +590,167 @@ class Database:
                    WHERE full_name = ? ORDER BY mine DESC, installs DESC""",
                 (full_name,)).fetchall()
 
-    def write_issues(self, full_name: str, rows: list[dict]) -> None:
-        """Replace what is stored for a repository; closed ones simply vanish."""
-        with self.connect() as con:
-            con.execute("DELETE FROM issue WHERE full_name = ?", (full_name,))
-            con.executemany(
-                """INSERT OR REPLACE INTO issue
-                   (full_name, number, title, url, author, labels, comments,
-                    created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                [(full_name, r["number"], r["title"], r["html_url"],
-                  (r.get("user") or {}).get("login"),
-                  ",".join(l["name"] for l in r.get("labels", [])),
-                  r.get("comments", 0), r.get("created_at"), r.get("updated_at"))
-                 for r in rows],
-            )
+    # ---- open issues and pull requests -----------------------------------
 
-    def issues(self, full_name: str | None = None) -> list[sqlite3.Row]:
-        sql = """SELECT i.* FROM issue i
-                 JOIN repo r ON r.full_name = i.full_name AND r.tracked = 1"""
+    def items_to_check(self, kind: str, full_name: str, rows: list[dict]) -> list[int]:
+        """Numbers whose comments have to be read again.
+
+        An item is worth the extra calls only when it was touched since they
+        were last read; GitHub moves updated_at on every comment and label.
+        """
+        table = _TABLES[kind]
+        with self.connect() as con:
+            known = {r["number"]: r["activity_at"] for r in con.execute(
+                f"SELECT number, activity_at FROM {table} WHERE full_name = ?",
+                (full_name,))}
+        return [r["number"] for r in rows
+                if known.get(r["number"]) != r.get("updated_at")]
+
+    def sync_items(self, kind: str, full_name: str, rows: list[dict],
+                   activity: dict[int, dict]) -> list[int]:
+        """Bring the stored open items in line with what GitHub lists.
+
+        Items that vanished are kept for a while as closed, so the page can
+        say so until they are marked as seen. Returns their numbers.
+        activity maps a number to what its comments say; an item without an
+        entry keeps what it had.
+        """
+        table = _TABLES[kind]
+        now = _now()
+        with self.connect() as con:
+            before = {r["number"]: r for r in con.execute(
+                f"SELECT * FROM {table} WHERE full_name = ? AND state = 'open'",
+                (full_name,))}
+            listed = set()
+            for row in rows:
+                number = row["number"]
+                listed.add(number)
+                old = before.get(number)
+                found = activity.get(number)
+                if found is not None:
+                    comments, at, by, checked = (found["count"], found["last_at"],
+                                                 found["last_by"], row.get("updated_at"))
+                elif old is not None:
+                    comments, at, by, checked = (old["comments"], old["last_comment_at"],
+                                                 old["last_comment_by"], old["activity_at"])
+                else:
+                    comments, at, by, checked = row.get("comments", 0), None, None, None
+                if kind == "issue":
+                    comments = row.get("comments", comments)
+                user = row.get("user") or {}
+                labels = ",".join(l["name"] for l in row.get("labels", []))
+                if kind == "issue":
+                    con.execute(
+                        """INSERT OR REPLACE INTO issue
+                           (full_name, number, title, url, author, labels, comments,
+                            created_at, updated_at, last_comment_at, last_comment_by,
+                            activity_at, state, closed_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL)""",
+                        (full_name, number, row["title"], row["html_url"],
+                         user.get("login"), labels, comments, row.get("created_at"),
+                         row.get("updated_at"), at, by, checked))
+                else:
+                    con.execute(
+                        """INSERT OR REPLACE INTO pull_request
+                           (full_name, number, title, url, author, labels, draft, is_bot,
+                            created_at, updated_at, comments, last_comment_at,
+                            last_comment_by, activity_at, state, closed_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', NULL)""",
+                        (full_name, number, row["title"], row["html_url"],
+                         user.get("login"), labels, 1 if row.get("draft") else 0,
+                         1 if user.get("type") == "Bot" else 0,
+                         row.get("created_at"), row.get("updated_at"),
+                         comments, at, by, checked))
+            gone = sorted(set(before) - listed)
+            for number in gone:
+                con.execute(
+                    f"""UPDATE {table} SET state = 'closed', closed_at = ?
+                        WHERE full_name = ? AND number = ?""", (now, full_name, number))
+            # a closed item is only worth a month of screen space
+            con.execute(
+                f"""DELETE FROM {table} WHERE state != 'open' AND closed_at < ?""",
+                (_days_ago(30),))
+        return gone
+
+    def mark_ended(self, kind: str, full_name: str, number: int,
+                   state: str, when: str | None) -> None:
+        """Say how a vanished item ended: closed, or for a pull request merged."""
+        table = _TABLES[kind]
+        with self.connect() as con:
+            con.execute(
+                f"""UPDATE {table} SET state = ?, closed_at = COALESCE(?, closed_at)
+                    WHERE full_name = ? AND number = ? AND state != 'open'""",
+                (state, when, full_name, number))
+
+    def issues(self, full_name: str | None = None, ended: bool = False) -> list[sqlite3.Row]:
+        return self._items("issue", full_name, ended)
+
+    def pulls(self, full_name: str | None = None, ended: bool = False) -> list[sqlite3.Row]:
+        return self._items("pull", full_name, ended)
+
+    def _items(self, kind: str, full_name: str | None, ended: bool) -> list[sqlite3.Row]:
+        table = _TABLES[kind]
+        sql = f"""SELECT i.* FROM {table} i
+                  JOIN repo r ON r.full_name = i.full_name AND r.tracked = 1
+                  WHERE COALESCE(i.state, 'open') {'!=' if ended else '='} 'open'"""
         params: tuple = ()
         if full_name:
-            sql += " WHERE i.full_name = ?"
+            sql += " AND i.full_name = ?"
             params = (full_name,)
         sql += " ORDER BY i.updated_at DESC"
         with self.connect() as con:
             return con.execute(sql, params).fetchall()
 
-    def write_pulls(self, full_name: str, rows: list[dict]) -> None:
-        """Replace what is stored for a repository; merged and closed ones vanish."""
+    def seen_items(self, kind: str) -> dict[tuple[str, int], sqlite3.Row]:
         with self.connect() as con:
-            con.execute("DELETE FROM pull_request WHERE full_name = ?", (full_name,))
-            con.executemany(
-                """INSERT OR REPLACE INTO pull_request
-                   (full_name, number, title, url, author, labels, draft, is_bot,
-                    created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                [(full_name, r["number"], r["title"], r["html_url"],
-                  (r.get("user") or {}).get("login"),
-                  ",".join(l["name"] for l in r.get("labels", [])),
-                  1 if r.get("draft") else 0,
-                  1 if (r.get("user") or {}).get("type") == "Bot" else 0,
-                  r.get("created_at"), r.get("updated_at"))
-                 for r in rows],
-            )
+            return {(r["full_name"], r["number"]): r for r in con.execute(
+                "SELECT * FROM item_seen WHERE kind = ?", (kind,))}
 
-    def pulls(self, full_name: str | None = None) -> list[sqlite3.Row]:
-        sql = """SELECT p.* FROM pull_request p
-                 JOIN repo r ON r.full_name = p.full_name AND r.tracked = 1"""
-        params: tuple = ()
+    def mark_seen(self, kind: str, full_name: str | None = None,
+                  number: int | None = None) -> None:
+        """Take the current state of one item, a repository or everything as seen.
+
+        A closed item has nothing left to compare against and simply goes.
+        """
+        table = _TABLES[kind]
+        where, params = "", []
         if full_name:
-            sql += " WHERE p.full_name = ?"
-            params = (full_name,)
-        sql += " ORDER BY p.updated_at DESC"
+            where += " AND full_name = ?"
+            params.append(full_name)
+        if number is not None:
+            where += " AND number = ?"
+            params.append(number)
+        draft = "draft" if kind == "pull" else "NULL"
         with self.connect() as con:
-            return con.execute(sql, params).fetchall()
+            con.execute(
+                f"""INSERT OR REPLACE INTO item_seen
+                    SELECT ?, full_name, number, ?, comments, labels, {draft}
+                    FROM {table} WHERE COALESCE(state, 'open') = 'open'{where}""",
+                (kind, _now(), *params))
+            con.execute(f"DELETE FROM {table} WHERE state != 'open'{where}", params)
+
+    def hidden_items(self, kind: str) -> dict[tuple[str, int], str | None]:
+        with self.connect() as con:
+            return {(r["full_name"], r["number"]): r["until_updated_at"]
+                    for r in con.execute(
+                        "SELECT * FROM item_hidden WHERE kind = ?", (kind,))}
+
+    def hide_item(self, kind: str, full_name: str, number: int, until_activity: bool) -> None:
+        table = _TABLES[kind]
+        with self.connect() as con:
+            until = None
+            if until_activity:
+                row = con.execute(
+                    f"SELECT updated_at FROM {table} WHERE full_name = ? AND number = ?",
+                    (full_name, number)).fetchone()
+                until = row["updated_at"] if row else None
+            con.execute("INSERT OR REPLACE INTO item_hidden VALUES (?, ?, ?, ?)",
+                        (kind, full_name, number, until))
+
+    def unhide_item(self, kind: str, full_name: str, number: int) -> None:
+        with self.connect() as con:
+            con.execute("DELETE FROM item_hidden WHERE kind = ? AND full_name = ?"
+                        " AND number = ?", (kind, full_name, number))
 
     def close_stale_runs(self) -> int:
         """Mark runs that never finished as interrupted.
@@ -806,3 +970,7 @@ class Database:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _days_ago(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")

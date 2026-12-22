@@ -568,3 +568,29 @@ footer .foot-links a:hover { color: var(--accent); }
 .pager { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0 4px; }
 .pager .hint { margin-right: auto; }
 .pager button:disabled { opacity: .4; cursor: default; }
+
+/* issue and pull request lists: turns, changes, hiding */
+.item-bar { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.item-bar .count { font-family: var(--mono); font-size: 11px; opacity: .75; margin-left: 2px; }
+.item-bar form.inline, .item-actions form.inline, .repo-actions form.inline { display: inline; margin: 0; }
+.item-summary { margin: 8px 0 0; color: var(--muted); font-size: 13.5px; }
+.item-summary a { color: var(--muted); text-decoration: none; }
+.item-summary a:hover { color: var(--accent); }
+.item-oldest { margin: 0 0 14px; }
+.item-oldest a { color: var(--accent); text-decoration: none; }
+.item-head { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.badges { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.badges .tag { margin-left: 0; }
+.tag.new { background: rgba(65, 189, 245, .16); color: var(--accent); }
+a.tag { text-decoration: none; }
+a.tag:hover { color: var(--text); }
+.item-note { margin-top: 3px; color: var(--accent); font-size: 12.5px; }
+.item-actions { margin-left: auto; display: inline-flex; gap: 6px; }
+.issues li.is-hidden { opacity: .55; }
+.issues li.is-ended .issue-title { text-decoration: line-through; color: var(--muted); }
+.item-ended-head { margin: 14px 0 4px; }
+.panel-tools { display: inline-flex; gap: 12px; align-items: center; }
+.repo-actions { display: inline-flex; gap: 6px; }
+button.mini { padding: 2px 9px; font-size: 11.5px; }
+.issue-meta a:not(.tag) { color: inherit; text-decoration: none; }
+.issue-meta a:not(.tag):hover { color: var(--accent); }

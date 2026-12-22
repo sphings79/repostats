@@ -7,6 +7,7 @@
     <a class="back" href="/">{{ t('repo.back') }}</a>
     <h1>{{ t('issues.title') }}</h1>
     <p class="sub">{{ t('issues.sub', n=total) }}</p>
+    {% include "item_summary.html" %}
     {% if delta %}
       <p class="hero-delta">
         <span class="kpi-delta {{ delta.mood }}">{{ delta.text }}</span>
@@ -14,39 +15,35 @@
       </p>
     {% endif %}
   </div>
-  {% include "topic_bar.html" %}
+  <div class="hero-tools">
+    {% include "topic_bar.html" %}
+    {% include "bots_switch.html" %}
+  </div>
 </section>
 
+{% include "item_toolbar.html" %}
 {% include "hidden_note.html" %}
 
 {% if not groups %}
   <section class="panel"><p class="empty">{{ t('issues.none') }}</p></section>
 {% endif %}
 
-{% for full_name, rows in groups %}
+{% for full_name, group in groups %}
 <section class="panel">
   <div class="panel-head">
     <h2><a class="plain" href="/repo/{{ full_name }}">{{ full_name.split('/')[1] }}</a></h2>
-    <span class="hint">{{ rows | length }}</span>
+    <span class="panel-tools">
+      <span class="hint">{{ group.open | length }}</span>
+      {% include "repo_actions.html" %}
+    </span>
   </div>
-  <ul class="issues">
-    {% for issue in rows %}
-      <li>
-        <a class="issue-title" href="{{ issue['url'] }}" target="_blank" rel="noreferrer">
-          <span class="num">#{{ issue['number'] }}</span>{{ issue['title'] }}
-        </a>
-        <div class="issue-meta">
-          {% if issue['labels'] %}
-            {% for label in issue['labels'].split(',') %}<span class="tag">{{ label }}</span>{% endfor %}
-          {% endif %}
-          <span>{{ t('issues.opened') }} {{ ago(issue['created_at']) }}</span>
-          <span>{{ t('issues.updated') }} {{ ago(issue['updated_at']) }}</span>
-          {% if issue['comments'] %}<span>{{ issue['comments'] }} {{ t('issues.comments') }}</span>{% endif %}
-          {% if issue['author'] %}<span>@{{ issue['author'] }}</span>{% endif %}
-        </div>
-      </li>
-    {% endfor %}
-  </ul>
+  {% set rows = group.open %}{% set ended = False %}
+  {% include "item_rows.html" %}
+  {% if group.ended %}
+    <p class="hint item-ended-head">{{ t('items.ended.head') }}</p>
+    {% set rows = group.ended %}{% set ended = True %}
+    {% include "item_rows.html" %}
+  {% endif %}
 </section>
 {% endfor %}
 

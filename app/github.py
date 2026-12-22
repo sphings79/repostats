@@ -262,6 +262,40 @@ class GitHub:
     async def open_pulls(self, full_name: str) -> list[dict]:
         return await self._paged(f"/repos/{full_name}/pulls", state="open")
 
+    async def activity(self, full_name: str, number: int, pull: bool) -> dict:
+        """What people have said on an item, and who spoke last.
+
+        Bots are counted but never taken as the last voice: a stale bot or a
+        CI comment says nothing about whose turn it is. A pull request also
+        has reviews and comments on the diff, which an issue lacks.
+        """
+        base = f"/repos/{full_name}"
+        sources = [await self._paged(f"{base}/issues/{number}/comments")]
+        if pull:
+            sources.append([r for r in await self._paged(f"{base}/pulls/{number}/reviews")
+                            if r.get("state") != "PENDING"])
+            sources.append(await self._paged(f"{base}/pulls/{number}/comments"))
+        count, last = 0, (None, None)
+        for rows in sources:
+            for row in rows:
+                count += 1
+                user = row.get("user") or {}
+                when = row.get("created_at") or row.get("submitted_at")
+                if not when or not user.get("login") or user.get("type") == "Bot":
+                    continue
+                if last[0] is None or when > last[0]:
+                    last = (when, user["login"])
+        return {"count": count, "last_at": last[0], "last_by": last[1]}
+
+    async def ended(self, full_name: str, number: int, pull: bool) -> tuple[str, str | None]:
+        """How a vanished item ended, and when: closed, or merged."""
+        row = await self._get(f"/repos/{full_name}/{'pulls' if pull else 'issues'}/{number}")
+        if not row:
+            return "closed", None
+        if pull and row.get("merged_at"):
+            return "merged", row["merged_at"]
+        return "closed", row.get("closed_at")
+
     async def workflow_runs(self, full_name: str, limit: int = 100) -> list[dict]:
         """The most recent workflow runs, for the CI figures."""
         data = await self._get(f"/repos/{full_name}/actions/runs",

@@ -80,6 +80,28 @@
         {% endfor %}
       </div>
     </div>
+    <div class="stack">
+      <span class="field-title">{{ t('settings.items') }}</span>
+      <label class="stack">
+        <span>{{ t('settings.items.logins') }}</span>
+        <input type="text" name="my_logins" value="{{ my_logins }}" autocomplete="off">
+        <span class="hint">{{ t('settings.items.logins.note') }}</span>
+      </label>
+      <label class="stack">
+        <span>{{ t('settings.items.stale') }}</span>
+        <input type="number" name="stale_days" min="0" max="3650" value="{{ stale_days }}">
+        <span class="hint">{{ t('settings.items.stale.note') }}</span>
+      </label>
+      <label class="stack">
+        <span>{{ t('settings.items.labels') }}</span>
+        <input type="text" name="hidden_labels" value="{{ hidden_labels }}" autocomplete="off">
+        <span class="hint">{{ t('settings.items.labels.note') }}</span>
+      </label>
+      {% if hidden_repo_list %}
+        <span>{{ t('settings.items.repos') }}: {{ hidden_repo_list | join(', ') }}</span>
+        <span class="hint">{{ t('settings.items.repos.note') }}</span>
+      {% endif %}
+    </div>
     <div class="actions">
       <button type="submit">{{ t('settings.display.save') }}</button>
     </div>

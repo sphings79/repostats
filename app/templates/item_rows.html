@@ -1,0 +1,60 @@
+{# one list of issues or pull requests; expects rows, kind, next and ended #}
+{% macro action(path, it, label, extra=None) %}
+  <form method="post" action="{{ path }}" class="inline">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="full_name" value="{{ it.row['full_name'] }}">
+    <input type="hidden" name="number" value="{{ it.row['number'] }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    {% if extra %}<input type="hidden" name="until_activity" value="1">{% endif %}
+    <button type="submit" class="ghost mini">{{ label }}</button>
+  </form>
+{% endmacro %}
+<ul class="issues">
+  {% for it in rows %}{% set r = it.row %}
+    <li class="{{ 'is-hidden' if it.hidden }}{{ ' is-ended' if ended }}">
+      <div class="item-head">
+        <a class="issue-title" href="{{ r['url'] }}" target="_blank" rel="noreferrer">
+          <span class="num">#{{ r['number'] }}</span>{{ r['title'] }}
+        </a>
+        <span class="badges">
+          {% if ended %}
+            <span class="tag {{ 'good' if r['state'] == 'merged' }}">{{ t('items.' ~ r['state']) }}</span>
+          {% else %}
+            {% if it.new %}<span class="tag new">{{ t('items.new') }}</span>
+            {% elif it.changed %}<span class="tag new">{{ t('items.updated') }}</span>{% endif %}
+            {% if it.turn == 'mine' %}<span class="tag warn">{{ t('items.turn.mine') }}</span>
+            {% elif it.turn == 'waiting' %}<span class="tag">{{ t('items.turn.waiting') }}</span>{% endif %}
+            {% if it.stale %}<span class="tag">{{ t('items.stale', n=stale_days) }}</span>{% endif %}
+          {% endif %}
+        </span>
+      </div>
+      {% if it.note and not ended %}<div class="item-note">{{ it.note }}</div>{% endif %}
+      <div class="issue-meta">
+        {% if kind == 'pull' and r['draft'] %}<span class="tag warn">{{ t('pulls.draft') }}</span>{% endif %}
+        {% if it.bot %}<span class="tag">{{ t('pulls.bot') }}</span>{% endif %}
+        {% if r['labels'] %}
+          {% for name in r['labels'].split(',') %}<a class="tag" href="{{ link(label=name) }}">{{ name }}</a>{% endfor %}
+        {% endif %}
+        <span>{{ t('issues.opened') }} {{ ago(r['created_at']) }}</span>
+        {% if ended %}
+          <span>{{ t('items.ended') }} {{ ago(r['closed_at']) }}</span>
+        {% else %}
+          <span>{{ t('issues.updated') }} {{ ago(r['updated_at']) }}</span>
+          {% if it.turn == 'mine' and it.since %}<span>{{ t('items.waiting_since') }} {{ ago(it.since) }}</span>{% endif %}
+          {% if r['comments'] %}<span>{{ r['comments'] }} {{ t('issues.comments') }}</span>{% endif %}
+        {% endif %}
+        {% if r['author'] %}<a href="{{ link(author=r['author']) }}">@{{ r['author'] }}</a>{% endif %}
+        <span class="item-actions">
+          {% if ended or it.new or it.changed %}{{ action('/items/seen', it, t('items.seen')) }}{% endif %}
+          {% if not ended %}
+            {% if it.own_hidden %}{{ action('/items/unhide', it, t('items.unhide')) }}
+            {% elif not it.hidden %}
+              {{ action('/items/hide', it, t('items.hide')) }}
+              {{ action('/items/hide', it, t('items.snooze'), extra=1) }}
+            {% else %}<span class="hint">{{ t('items.hidden.label') }}</span>{% endif %}
+          {% endif %}
+        </span>
+      </div>
+    </li>
+  {% endfor %}
+</ul>

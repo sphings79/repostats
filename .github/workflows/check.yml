@@ -23,7 +23,7 @@ jobs:
           python -c "
           import importlib
           for name in ('db', 'github', 'charts', 'i18n', 'auth',
-                       'ha_analytics', 'collector', 'main'):
+                       'ha_analytics', 'items', 'collector', 'main'):
               importlib.import_module(f'app.{name}')
           print('all modules import')
           "
@@ -47,7 +47,8 @@ jobs:
           env = Environment(loader=FileSystemLoader('app/templates'))
           for name in ('base.html', 'index.html', 'repo.html', 'settings.html',
                        'issues.html', 'top.html', 'login.html', 'kpi.html',
-                       'setup.html', 'account.html'):
+                       'setup.html', 'account.html', 'pulls.html', 'item_rows.html',
+                       'item_toolbar.html'):
               env.get_template(name)
           print('templates parse')
           "

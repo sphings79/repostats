@@ -1,10 +1,9 @@
-{# repositories left out because of a hidden topic, and the way to see them #}
-{% set keep = ('repo=' ~ (single | urlencode) ~ '&' if single else '')
-            ~ ('topic=' ~ (topic | urlencode) ~ '&' if topic else '')
-            ~ ('bots=0&' if show_bots is defined and not show_bots else '') %}
-{% if hidden_repos %}
-  <p class="warning soft">{{ t('list.hidden', n=hidden_repos) }}
-    <a href="?{{ keep }}all=1">{{ t('list.hidden.show') }}</a></p>
+{# what is out of sight on an issue or pull request list, and the way to see it #}
+{% if hidden_repos or hidden_items %}
+  <p class="warning soft">
+    {% if hidden_repos %}{{ t('list.hidden', n=hidden_repos) }}{% endif %}
+    {% if hidden_items %}{{ t('items.hidden', n=hidden_items) }}{% endif %}
+    <a href="{{ link(all=1) }}">{{ t('list.hidden.show') }}</a></p>
 {% elif show_all and has_hidden %}
-  <p class="warning soft"><a href="?{{ keep }}">{{ t('list.hidden.hide') }}</a></p>
+  <p class="warning soft"><a href="{{ link(all='') }}">{{ t('list.hidden.hide') }}</a></p>
 {% endif %}

@@ -1,0 +1,14 @@
+<span class="repo-actions">
+  <form method="post" action="/items/seen" class="inline">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="full_name" value="{{ full_name }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit" class="ghost mini">{{ t('items.seen.repo') }}</button>
+  </form>
+  <form method="post" action="/items/hide-repo" class="inline">
+    <input type="hidden" name="full_name" value="{{ full_name }}">
+    <input type="hidden" name="hide" value="{{ '0' if full_name in hidden_repo_names else '1' }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit" class="ghost mini">{{ t('items.repo.unhide' if full_name in hidden_repo_names else 'items.repo.hide') }}</button>
+  </form>
+</span>

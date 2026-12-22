@@ -7,6 +7,7 @@
     <a class="back" href="/">{{ t('repo.back') }}</a>
     <h1>{{ t('pulls.title') }}</h1>
     <p class="sub">{{ t('pulls.sub', n=total, bots=bots) }}</p>
+    {% include "item_summary.html" %}
     {% if delta %}
       <p class="hero-delta">
         <span class="kpi-delta {{ delta.mood }}">{{ delta.text }}</span>
@@ -16,32 +17,33 @@
   </div>
   <div class="hero-tools">
     {% include "topic_bar.html" %}
-    {% if bots %}
-    <div class="range">
-      {% set query = ('repo=' ~ (single | urlencode) ~ '&' if single else '') ~ ('topic=' ~ (topic | urlencode) ~ '&' if topic else '') ~ ('all=1&' if show_all else '') %}
-      {% if show_bots %}
-        <a href="?{{ query }}bots=0">{{ t('pulls.hide_bots') }}</a>
-      {% else %}
-        <a href="?{{ query }}bots=1">{{ t('pulls.show_bots') }}</a>
-      {% endif %}
-    </div>
-    {% endif %}
+    {% include "bots_switch.html" %}
   </div>
 </section>
 
+{% include "item_toolbar.html" %}
 {% include "hidden_note.html" %}
 
 {% if not groups %}
   <section class="panel"><p class="empty">{{ t('pulls.none') }}</p></section>
 {% endif %}
 
-{% for full_name, rows in groups %}
+{% for full_name, group in groups %}
 <section class="panel">
   <div class="panel-head">
     <h2><a class="plain" href="/repo/{{ full_name }}">{{ full_name.split('/')[1] }}</a></h2>
-    <span class="hint">{{ rows | length }}</span>
+    <span class="panel-tools">
+      <span class="hint">{{ group.open | length }}</span>
+      {% include "repo_actions.html" %}
+    </span>
   </div>
-  {% include "pull_list.html" %}
+  {% set rows = group.open %}{% set ended = False %}
+  {% include "item_rows.html" %}
+  {% if group.ended %}
+    <p class="hint item-ended-head">{{ t('items.ended.head') }}</p>
+    {% set rows = group.ended %}{% set ended = True %}
+    {% include "item_rows.html" %}
+  {% endif %}
 </section>
 {% endfor %}
 
