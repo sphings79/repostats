@@ -126,6 +126,11 @@
   {% endif %}
 </div>
 
+<section class="panel" id="open-items">
+  <h2>{{ t('repo.open_items') }}</h2>
+  {{ open_items | safe }}
+</section>
+
 {% if pulls %}
 <section class="panel" id="pulls">
   <div class="panel-head">
