@@ -594,3 +594,15 @@ a.tag:hover { color: var(--text); }
 button.mini { padding: 2px 9px; font-size: 11.5px; }
 .issue-meta a:not(.tag) { color: inherit; text-decoration: none; }
 .issue-meta a:not(.tag):hover { color: var(--accent); }
+
+/* whose turn it is: gold is yours, violet is somebody else's */
+.tag.turn-mine { background: rgba(255, 193, 7, .22); color: var(--gold); font-weight: 600; }
+.tag.turn-waiting { background: rgba(124, 124, 245, .20); color: var(--violet); font-weight: 600; }
+.issues li.turn-mine { box-shadow: inset 3px 0 0 var(--gold); padding-left: 12px; }
+.issues li.turn-waiting { box-shadow: inset 3px 0 0 var(--violet); padding-left: 12px; }
+.range a.show-mine { color: var(--gold); }
+.range a.show-waiting { color: var(--violet); }
+.range a.show-mine.on { background: rgba(255, 193, 7, .16); color: var(--gold); }
+.range a.show-waiting.on { background: rgba(124, 124, 245, .16); color: var(--violet); }
+.item-summary a.sum-mine { color: var(--gold); }
+.item-summary a.sum-waiting { color: var(--violet); }
