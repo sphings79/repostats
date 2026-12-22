@@ -2,7 +2,7 @@
 <section class="item-bar">
   <div class="range">
     {% for choice in shows %}
-      <a href="{{ link(show='' if choice == 'all' else choice) }}" class="{{ 'on' if choice == show }}">
+      <a href="{{ link(show='' if choice == 'all' else choice) }}" class="{{ 'on' if choice == show }} show-{{ choice }}">
         {{ t('items.show.' ~ choice) }}{% if choice in counts %} <span class="count">{{ counts[choice] }}</span>{% endif %}
       </a>
     {% endfor %}
