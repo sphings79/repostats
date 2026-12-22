@@ -16,13 +16,15 @@ import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import auth as auth_module, charts, i18n, mqtt as mqtt_module, notify as notify_module
+from . import (auth as auth_module, charts, i18n, items as items_module,
+               mqtt as mqtt_module, notify as notify_module)
 from .collector import Collector
 from .db import Database
 
@@ -461,49 +463,203 @@ def _list_total_delta(metric: str, lang: str, filtered: bool):
                    past=lambda moment: _overview_at(repos, moment)).get(metric)
 
 
-@app.get("/issues", response_class=HTMLResponse)
-async def issues(request: Request, repo: str | None = None,
-                 topic: str = "", all: int = 0):
-    """Every open issue across the followed repositories, with links."""
-    lang = i18n.pick(request.cookies.get("lang"), request.headers.get("accept-language"))
-    rows, hidden, choices = _topic_scope(db.issues(repo), topic, bool(all))
-    per_repo: dict[str, list] = {}
-    for row in rows:
-        per_repo.setdefault(row["full_name"], []).append(row)
+SORTS = ("turn", "activity", "age", "wait")
+SHOWS = ("all", "mine", "waiting", "new")
 
-    return _render(request, "issues.html", {
-        "groups": sorted(per_repo.items(), key=lambda kv: (-len(kv[1]), kv[0])),
-        "total": len(rows),
+
+def _csv(name: str) -> set[str]:
+    return {v for v in db.setting(name, "").split(",") if v}
+
+
+def _safe_next(target: str) -> str:
+    """Only paths on this site; anything else is an open redirect."""
+    if target.startswith("/") and not target.startswith(("//", "/\\")):
+        return target
+    return "/"
+
+
+def _items_view(request: Request, kind: str, template: str, repo: str | None,
+                topic: str, everything: bool, bots: int, show: str, label: str,
+                author: str, sort: str):
+    """The shared page behind /issues and /pulls.
+
+    Each open item is enriched with whose turn it is, what changed since it
+    was marked as seen and whether it is out of sight. What is out of sight
+    stays out of the lists and the counts unless everything is asked for.
+    """
+    lang = i18n.pick(request.cookies.get("lang"), request.headers.get("accept-language"))
+    t = i18n.translator(lang)
+    pull = kind == "pull"
+    show = show if show in SHOWS else "all"
+    sort = sort if sort in SORTS else "turn"
+    me = items_module.logins(LOGIN, db.setting(MY_LOGINS, ""))
+    stale_days = int(db.setting(STALE_DAYS, "30") or 0)
+    hidden_repos, hidden_labels = _csv(HIDDEN_REPOS), _csv(HIDDEN_LABELS)
+    stored_hidden = db.hidden_items(kind)
+    seen = db.seen_items(kind)
+    fetch = db.pulls if pull else db.issues
+
+    def scope(rows):
+        rows, topic_hidden, choices = _topic_scope(rows, topic, everything)
+        kept, repos_out = [], set()
+        for row in rows:
+            if not everything and row["full_name"] in hidden_repos:
+                repos_out.add(row["full_name"])
+                continue
+            kept.append(row)
+        return kept, topic_hidden + len(repos_out), choices
+
+    def wrap(row):
+        key = (row["full_name"], row["number"])
+        found = items_module.changes(kind, row, seen.get(key))
+        return {
+            "row": row, "key": key,
+            "turn": items_module.turn(kind, row, me),
+            "since": items_module.waiting_since(row),
+            "stale": items_module.is_stale(row, stale_days),
+            "hidden": items_module.hidden(row, key, stored_hidden, hidden_labels),
+            "own_hidden": items_module.hidden(row, key, stored_hidden, set()),
+            "new": bool(found and found[0][0] == "new"),
+            "changed": bool(found) and found[0][0] != "new",
+            "note": items_module.describe(found, t),
+            "repo_hidden": row["full_name"] in hidden_repos,
+            "bot": bool(row["is_bot"]) if pull else (row["author"] or "").endswith("[bot]"),
+        }
+
+    rows, repos_dropped, choices = scope(fetch(repo))
+    items = [wrap(r) for r in rows]
+    hidden_count = sum(1 for i in items if i["hidden"] and not i["repo_hidden"])
+    if not everything:
+        items = [i for i in items if not i["hidden"]]
+    bot_count = sum(1 for i in items if i["bot"])
+    if not bots:
+        items = [i for i in items if not i["bot"]]
+
+    counts = {"mine": sum(1 for i in items if i["turn"] == items_module.MINE),
+              "waiting": sum(1 for i in items if i["turn"] == items_module.WAITING),
+              "new": sum(1 for i in items if i["new"] or i["changed"])}
+    waiting_on_me = [i for i in items if i["turn"] == items_module.MINE and i["since"]]
+    oldest = min(waiting_on_me, key=lambda i: i["since"]) if waiting_on_me else None
+
+    labels = sorted({n for i in items for n in (i["row"]["labels"] or "").split(",") if n})
+    authors = sorted({i["row"]["author"] for i in items if i["row"]["author"]},
+                     key=str.lower)
+    if show == "mine":
+        items = [i for i in items if i["turn"] == items_module.MINE]
+    elif show == "waiting":
+        items = [i for i in items if i["turn"] == items_module.WAITING]
+    elif show == "new":
+        items = [i for i in items if i["new"] or i["changed"]]
+    if label:
+        items = [i for i in items if label in (i["row"]["labels"] or "").split(",")]
+    if author:
+        items = [i for i in items if i["row"]["author"] == author]
+
+    def order(i):
+        row = i["row"]
+        if sort == "age":
+            return (row["created_at"] or "",)
+        if sort == "wait":
+            return (i["since"] or "9",)
+        return (row["updated_at"] or "",)
+    newest_first = sort in ("turn", "activity")
+    items.sort(key=order, reverse=newest_first)
+    if sort == "turn":
+        items.sort(key=lambda i: 0 if i["turn"] == items_module.MINE else 1)
+
+    ended_rows, _, _ = scope(fetch(repo, ended=True))
+    ended = [wrap(r) for r in ended_rows]
+    if not everything:
+        ended = [i for i in ended if not i["hidden"]]
+
+    per_repo: dict[str, dict] = {}
+    for item in items:
+        per_repo.setdefault(item["row"]["full_name"], {"open": [], "ended": []})["open"].append(item)
+    for item in ended:
+        per_repo.setdefault(item["row"]["full_name"], {"open": [], "ended": []})["ended"].append(item)
+
+    current = {"repo": repo or "", "topic": topic, "all": 1 if everything else "",
+               "bots": "" if bots else 0, "show": "" if show == "all" else show,
+               "label": label, "author": author, "sort": "" if sort == "turn" else sort}
+
+    def link(**changes):
+        merged = {**current, **changes}
+        return "?" + urlencode({k: v for k, v in merged.items() if v not in ("", None)})
+
+    path = request.url.path
+    return _render(request, template, {
+        "groups": sorted(per_repo.items(),
+                         key=lambda kv: (-len(kv[1]["open"]), kv[0])),
+        "total": len(items), "bots": bot_count, "show_bots": bool(bots),
         "single": repo, "topic": topic, "choices": choices,
-        "hidden_repos": hidden, "show_all": bool(all), "has_hidden": bool(_hidden_topics()),
-        "delta": _list_total_delta("issues", lang, bool(repo or topic or hidden)),
+        "hidden_repos": repos_dropped, "hidden_items": hidden_count,
+        "hidden_repo_names": hidden_repos,
+        "show_all": everything,
+        "has_hidden": bool(_hidden_topics() or hidden_repos or hidden_labels
+                           or stored_hidden),
+        "counts": counts, "oldest": oldest, "labels": labels, "authors": authors,
+        "show": show, "sort": sort, "sorts": SORTS, "shows": SHOWS,
+        "label": label, "author": author, "link": link, "kind": kind,
+        "next": path + link(), "stale_days": stale_days,
+        "delta": _list_total_delta("prs" if pull else "issues", lang,
+                                   bool(repo or topic or repos_dropped or not bots
+                                        or hidden_count)),
         "last_run": db.last_run(),
     })
+
+
+@app.get("/issues", response_class=HTMLResponse)
+async def issues(request: Request, repo: str | None = None, topic: str = "",
+                 all: int = 0, bots: int = 1, show: str = "all", label: str = "",
+                 author: str = "", sort: str = "turn"):
+    """Every open issue across the followed repositories, with links."""
+    return _items_view(request, "issue", "issues.html", repo, topic, bool(all),
+                       bots, show, label, author, sort)
 
 
 @app.get("/pulls", response_class=HTMLResponse)
 async def pulls(request: Request, repo: str | None = None, bots: int = 1,
-                topic: str = "", all: int = 0):
+                topic: str = "", all: int = 0, show: str = "all", label: str = "",
+                author: str = "", sort: str = "turn"):
     """Every open pull request across the followed repositories, with links."""
-    lang = i18n.pick(request.cookies.get("lang"), request.headers.get("accept-language"))
-    rows, hidden, choices = _topic_scope(db.pulls(repo), topic, bool(all))
-    bot_count = sum(1 for r in rows if r["is_bot"])
-    if not bots:
-        rows = [r for r in rows if not r["is_bot"]]
-    per_repo: dict[str, list] = {}
-    for row in rows:
-        per_repo.setdefault(row["full_name"], []).append(row)
+    return _items_view(request, "pull", "pulls.html", repo, topic, bool(all),
+                       bots, show, label, author, sort)
 
-    return _render(request, "pulls.html", {
-        "groups": sorted(per_repo.items(), key=lambda kv: (-len(kv[1]), kv[0])),
-        "total": len(rows),
-        "bots": bot_count,
-        "show_bots": bool(bots),
-        "single": repo, "topic": topic, "choices": choices,
-        "hidden_repos": hidden, "show_all": bool(all), "has_hidden": bool(_hidden_topics()),
-        "delta": _list_total_delta("prs", lang, bool(repo or topic or hidden or not bots)),
-        "last_run": db.last_run(),
-    })
+
+@app.post("/items/seen")
+async def items_seen(kind: str = Form(...), full_name: str = Form(""),
+                     number: int | None = Form(None), next: str = Form("/")):
+    """Take one item, a repository's items or all of them as seen."""
+    if kind in ("issue", "pull"):
+        db.mark_seen(kind, full_name or None, number)
+    return RedirectResponse(_safe_next(next), status_code=303)
+
+
+@app.post("/items/hide")
+async def items_hide(kind: str = Form(...), full_name: str = Form(...),
+                     number: int = Form(...), until_activity: str = Form("0"),
+                     next: str = Form("/")):
+    if kind in ("issue", "pull"):
+        db.hide_item(kind, full_name, number, until_activity == "1")
+    return RedirectResponse(_safe_next(next), status_code=303)
+
+
+@app.post("/items/unhide")
+async def items_unhide(kind: str = Form(...), full_name: str = Form(...),
+                       number: int = Form(...), next: str = Form("/")):
+    if kind in ("issue", "pull"):
+        db.unhide_item(kind, full_name, number)
+    return RedirectResponse(_safe_next(next), status_code=303)
+
+
+@app.post("/items/hide-repo")
+async def items_hide_repo(full_name: str = Form(...), hide: str = Form("1"),
+                          next: str = Form("/")):
+    """Take a whole repository out of the issue and pull request lists."""
+    hidden = _csv(HIDDEN_REPOS)
+    (hidden.add if hide == "1" else hidden.discard)(full_name)
+    db.set_setting(HIDDEN_REPOS, ",".join(sorted(h for h in hidden if "," not in h)))
+    return RedirectResponse(_safe_next(next), status_code=303)
 
 
 @app.post("/repo/{owner}/{name}/tracked")
@@ -539,6 +695,10 @@ def _settings_context(mqtt_config: dict | None = None, mqtt_test: str | None = N
         "delta_mode": db.setting(MODE, "visit"),
         "delta_modes": MODES,
         "hidden_topics": sorted(_hidden_topics()),
+        "hidden_labels": ", ".join(sorted(_csv(HIDDEN_LABELS))),
+        "hidden_repo_list": sorted(_csv(HIDDEN_REPOS)),
+        "my_logins": db.setting(MY_LOGINS, ""),
+        "stale_days": int(db.setting(STALE_DAYS, "30") or 0),
         # the password never goes back to the browser, only whether one is set
         "mqtt": {**config, "password": "", "has_password": bool(config["password"])},
         "mqtt_status": publisher.status(),
@@ -577,6 +737,17 @@ async def save_display(request: Request):
     hidden = sorted({str(t).strip() for t in form.getlist("hidden_topics")
                      if str(t).strip() and "," not in str(t)})
     db.set_setting(HIDDEN, ",".join(hidden))
+    labels = sorted({n.strip() for n in str(form.get("hidden_labels") or "").split(",")
+                     if n.strip()})
+    db.set_setting(HIDDEN_LABELS, ",".join(labels))
+    logins = sorted({n.strip() for n in str(form.get("my_logins") or "").split(",")
+                     if n.strip()})
+    db.set_setting(MY_LOGINS, ",".join(logins))
+    try:
+        stale = max(0, min(int(str(form.get("stale_days") or "30")), 3650))
+    except ValueError:
+        stale = 30
+    db.set_setting(STALE_DAYS, str(stale))
     return RedirectResponse("/settings", status_code=303)
 
 
@@ -873,6 +1044,10 @@ STICKY = "delta_sticky"
 SHOW = "delta_show"
 MODE = "delta_mode"
 HIDDEN = "hidden_topics"
+HIDDEN_REPOS = "hidden_repos"
+HIDDEN_LABELS = "hidden_labels"
+MY_LOGINS = "my_logins"
+STALE_DAYS = "stale_days"
 # what "since" can be measured against, other than the last visit
 PERIODS = {"24h": 24, "7d": 24 * 7, "30d": 24 * 30}
 MODES = ("visit", *PERIODS)

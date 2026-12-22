@@ -1,0 +1,9 @@
+{% if bots %}
+<div class="range">
+  {% if show_bots %}
+    <a href="{{ link(bots=0) }}">{{ t('pulls.hide_bots') }}</a>
+  {% else %}
+    <a href="{{ link(bots='') }}">{{ t('pulls.show_bots') }}</a>
+  {% endif %}
+</div>
+{% endif %}

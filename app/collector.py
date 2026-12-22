@@ -184,15 +184,9 @@ class Collector:
             values.update(await self._ci(github, full_name))
 
             # Only ask when the count says there is something to list.
-            if values.get("open_issues"):
-                self.db.write_issues(full_name, await github.open_issues(full_name))
-            else:
-                self.db.write_issues(full_name, [])
-
-            if values.get("open_prs"):
-                self.db.write_pulls(full_name, await github.open_pulls(full_name))
-            else:
-                self.db.write_pulls(full_name, [])
+            issues = await github.open_issues(full_name) if values.get("open_issues") else []
+            pulls = await github.open_pulls(full_name) if values.get("open_prs") else []
+            await self._sync_items(github, full_name, issues, pulls)
 
             # Read on every full run: an integration can change its domain.
             # A failed lookup keeps what is already known.
@@ -235,14 +229,46 @@ class Collector:
             pulls = await github.open_pulls(full_name)
         else:
             issues, pulls = [], []
-        self.db.write_issues(full_name, issues)
-        self.db.write_pulls(full_name, pulls)
+        await self._sync_items(github, full_name, issues, pulls)
 
         values = {key: previous[key] for key in previous.keys()
                   if key not in ("full_name", "taken_at")}
         values["open_issues"] = len(issues)
         values["open_prs"] = len(pulls)
         self.db.write_snapshot(full_name, values)
+
+    async def _sync_items(self, github: GitHub, full_name: str,
+                          issues: list[dict], pulls: list[dict]) -> None:
+        """Store the open lists, and read the comments of what changed.
+
+        Reading them costs a call or three per item, so only the ones touched
+        since last time are read. A failure on one item leaves it to be tried
+        again next run; the list itself is stored regardless.
+        """
+        for kind, rows in (("issue", issues), ("pull", pulls)):
+            pull = kind == "pull"
+            found: dict[int, dict] = {}
+            for number in self.db.items_to_check(kind, full_name, rows):
+                row = next(r for r in rows if r["number"] == number)
+                if not pull and not row.get("comments"):
+                    found[number] = {"count": 0, "last_at": None, "last_by": None}
+                    continue
+                try:
+                    found[number] = await github.activity(full_name, number, pull)
+                except RateLimited:
+                    raise
+                except Exception:                           # noqa: BLE001
+                    _LOGGER.exception("Could not read the comments of %s#%s",
+                                      full_name, number)
+            for number in self.db.sync_items(kind, full_name, rows, found):
+                try:
+                    state, when = await github.ended(full_name, number, pull)
+                except RateLimited:
+                    raise
+                except Exception:                           # noqa: BLE001
+                    _LOGGER.exception("Could not look up %s#%s", full_name, number)
+                    continue
+                self.db.mark_ended(kind, full_name, number, state, when)
 
     def _installs(self, full_name: str, entry: dict | None, former: list[dict],
                   tags: set, values: dict) -> None:

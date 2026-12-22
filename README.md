@@ -67,6 +67,16 @@ visitors come from, and how it all moves over time.
 open and merged pull requests, CI success rate and duration, the most visited
 pages, downloads per release file, and the open issues with links to them.
 
+**Issues and pull requests you can work through** — the lists show whose turn
+it is (*Your turn*, *Waiting on others*), what changed since you last marked an
+item as seen (new, new comments, labels added or removed, draft turned ready,
+closed or merged), and how long something has been waiting for you. Items can
+be marked as seen, hidden for good or until the next activity, and whole
+repositories or labels can be left out. Bots and drafts are nobody's turn. A
+comment from your own login (and any further logins set under *Manage*) counts
+as yours. Reading the comments costs one to three API calls per item, and only
+for items that were touched since the last run.
+
 **A star curve that reaches back to the first star**, reconstructed from the
 dates GitHub keeps per stargazer — so the history is there from the first run
 instead of starting flat.

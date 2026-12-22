@@ -1,0 +1,48 @@
+{# whose turn it is, what is new, and how to sort and narrow the list #}
+<section class="item-bar">
+  <div class="range">
+    {% for choice in shows %}
+      <a href="{{ link(show='' if choice == 'all' else choice) }}" class="{{ 'on' if choice == show }}">
+        {{ t('items.show.' ~ choice) }}{% if choice in counts %} <span class="count">{{ counts[choice] }}</span>{% endif %}
+      </a>
+    {% endfor %}
+  </div>
+  <label class="pick">
+    <span>{{ t('items.sort') }}</span>
+    <select data-nav="sort">
+      {% for choice in sorts %}
+        <option value="{{ choice }}" {% if choice == sort %}selected{% endif %}>{{ t('items.sort.' ~ choice) }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% if labels or label %}
+  <label class="pick">
+    <span>{{ t('items.label') }}</span>
+    <select data-nav="label">
+      <option value="">{{ t('items.any') }}</option>
+      {% for name in labels %}<option value="{{ name }}" {% if name == label %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      {% if label and label not in labels %}<option value="{{ label }}" selected>{{ label }}</option>{% endif %}
+    </select>
+  </label>
+  {% endif %}
+  {% if authors or author %}
+  <label class="pick">
+    <span>{{ t('items.author') }}</span>
+    <select data-nav="author">
+      <option value="">{{ t('items.any') }}</option>
+      {% for name in authors %}<option value="{{ name }}" {% if name == author %}selected{% endif %}>{{ name }}</option>{% endfor %}
+      {% if author and author not in authors %}<option value="{{ author }}" selected>{{ author }}</option>{% endif %}
+    </select>
+  </label>
+  {% endif %}
+  <form method="post" action="/items/seen" class="inline">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <button type="submit" class="ghost mini">{{ t('items.seen.all') }}</button>
+  </form>
+</section>
+{% if oldest %}
+  <p class="hint item-oldest">{{ t('items.oldest') }}
+    <a href="{{ oldest.row['url'] }}" target="_blank" rel="noreferrer">{{ oldest.row['full_name'].split('/')[1] }} #{{ oldest.row['number'] }}</a>
+    · {{ ago(oldest.since) }}</p>
+{% endif %}
