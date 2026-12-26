@@ -606,3 +606,10 @@ button.mini { padding: 2px 9px; font-size: 11.5px; }
 .range a.show-waiting.on { background: rgba(124, 124, 245, .16); color: var(--violet); }
 .item-summary a.sum-mine { color: var(--gold); }
 .item-summary a.sum-waiting { color: var(--violet); }
+
+/* a new item gets a thin green frame, and its tag turns green with it */
+.issues li.is-new {
+  border: 1px solid rgba(61, 220, 151, .65); border-radius: 10px;
+  padding: 11px 12px; margin: 4px 0;
+}
+.tag.new-item { background: rgba(61, 220, 151, .18); color: var(--accent-2); font-weight: 600; }
