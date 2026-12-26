@@ -11,7 +11,7 @@
 {% endmacro %}
 <ul class="issues">
   {% for it in rows %}{% set r = it.row %}
-    <li class="{{ 'is-hidden' if it.hidden }}{{ ' is-ended' if ended }}{{ ' turn-' ~ it.turn if it.turn and not ended }}">
+    <li class="{{ 'is-hidden' if it.hidden }}{{ ' is-ended' if ended }}{{ ' turn-' ~ it.turn if it.turn and not ended }}{{ ' is-new' if it.new and not ended }}">
       <div class="item-head">
         <a class="issue-title" href="{{ r['url'] }}" target="_blank" rel="noreferrer">
           <span class="num">#{{ r['number'] }}</span>{{ r['title'] }}
@@ -20,7 +20,7 @@
           {% if ended %}
             <span class="tag {{ 'good' if r['state'] == 'merged' }}">{{ t('items.' ~ r['state']) }}</span>
           {% else %}
-            {% if it.new %}<span class="tag new">{{ t('items.new') }}</span>
+            {% if it.new %}<span class="tag new-item">{{ t('items.new') }}</span>
             {% elif it.changed %}<span class="tag new">{{ t('items.updated') }}</span>{% endif %}
             {% if it.turn == 'mine' %}<span class="tag turn-mine">{{ t('items.turn.mine') }}</span>
             {% elif it.turn == 'waiting' %}<span class="tag turn-waiting">{{ t('items.turn.waiting') }}</span>{% endif %}
